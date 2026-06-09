@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PainelSE/PARÁ - Localização</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@4/dist/tesseract.min.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; font-family: Arial, sans-serif; }
+        body { background: #f3f4f6; padding: 8px; }
+        .container { max-width: 580px; margin: 0 auto; }
+        h1 { text-align: center; color: #003380; font-size: 22px; margin: 10px 0 4px; }
+        .subtitulo { text-align: center; color: #0055CC; margin-bottom: 12px; font-size: 15px; }
+
+        .card { background: #fff; padding: 12px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); margin-bottom: 12px; }
+        .linha { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; } /* Uma linha só, rola se precisar */
+        input { flex: 1; min-width: 100px; padding: 8px 10px; border: 2px solid #ddd; border-radius: 6px; font-size: 15px; }
+        input:focus { border-color: #0055CC; outline: none; }
+
+        /* Botões menores */
+        .btn { width: 40px; height: 40px; border: none; border-radius: 6px; color: white; font-size: 17px; cursor: pointer; flex-shrink: 0; }
+        .azul { background: #0055CC; }
+        .verde { background: #22a848; }
+        .amarelo { background: #FFCC00; color: #000; }
+        .roxo { background: #7b2ffd; }
+        .laranja { background: #f59e0b; }
+        .cinza { background: #6c757d; }
+        .vermelho { background: #dc2626; }
+        .rosa { background: #e91e63; }
+
+        #mensagem { min-height: 22px; margin: 8px 0; font-size: 14px; }
+        .sucesso { color: #15803d; }
+        .erro { color: #dc2626; }
+        .aviso { color: #d97706; }
+
+        #infoRota { display: none; margin-top: 8px; padding: 8px; background: #eff6ff; border-radius: 6px; border: 1px solid #bfdbfe; font-size: 13px; }
+
+        #cameraArea { display: none; margin: 10px 0; position: relative; }
+        #cameraVideo { width: 100%; border-radius: 8px; }
+        #btnFecharCamera { position: absolute; top: 6px; right: 6px; background: #dc2626; color: white; border: none; padding: 4px 8px; border-radius: 4px; font-size: 14px; }
+        #btnCapturar { width: 100%; margin-top: 8px; padding: 10px; background: #0055CC; color: white; border: none; border-radius: 6px; font-size: 16px; }
+
+        #mapa { width: 100%; height: 420px; min-height: 420px; background: #e2e8f0; border: 2px solid #0055CC; border-radius: 8px; margin-top: 8px; }
+        .leaflet-routing-container { display: none !important; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>PainelSE/PARÁ</h1>
+        <p class="subtitulo">Consulta e Cadastro de Endereços</p>
+
+        <div class="card">
+            <div class="linha">
+                <input type="text" id="campoCep" placeholder="CEP">
+                <input type="text" id="campoNumero" placeholder="Nº">
+            </div>
+
+            <!-- Todos os botões em UMA linha -->
+            <div class="linha">
+                <button class="btn vermelho" id="btnVoz" title="Pesquisar por voz">🎤</button>
+                <button class="btn azul" id="btnBuscar" title="Buscar endereço">🔍</button>
+                <button class="btn verde" id="btnSalvar" title="Salvar endereço">💾</button>
+                <button class="btn amarelo" id="btnRota" title="Traçar rota">🚗</button>
+                <button class="btn roxo" id="btnCamera" title="Ler com câmera">📷</button>
+                <button class="btn rosa" id="btnMinhaPos" title="Ver minha localização">📍</button>
+                <button class="btn laranja" id="btnVerSalvos" title="Ver endereços salvos">📋</button>
+                <button class="btn cinza" id="btnLimpar" title="Limpar tudo">🗑️</button>
+            </div>
+
+            <div id="mensagem"></div>
+            <div id="infoRota">
+                <strong>🚗 Rota:</strong> Distância <span id="distanciaRota">-</span> | Tempo <span id="tempoRota">-</span>
+            </div>
+
+            <div id="cameraArea">
+                <video id="cameraVideo" autoplay playsinline></video>
+                <button id="btnFecharCamera">✖ Fechar</button>
+                <button id="btnCapturar">📸 Ler CEP e Número</button>
+            </div>
+        </div>
+
+        <div id="mapa"></div>
+    </div>
+
+    <script>
+        const LAT_PADRAO = -0.7242;
+        const LON_PADRAO = -47.6845;
+        let mapa, marcadorAtual, marcadorMinhaPos, controleRota = null;
+        let minhaPosicaoAtual = null;
+        let streamCameraAtual = null;
+
+        function iniciarMapa() {
+            mapa = L.map('mapa').setView([LAT_PADRAO, LON_PADRAO], 14);
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap', maxZoom: 19 }).addTo(mapa);
+            setTimeout(() => mapa.invalidateSize(), 300);
+            mapa.on('click', marcarPontoManual);
+        }
+
+        function marcarPontoManual(e) {
+            if (marcadorAtual) mapa.removeLayer(marcadorAtual);
+            marcadorAtual = L.marker(e.latlng).addTo(mapa).bindPopup("Posição marcada").openPopup();
+            msg("📍 Posição ajustada", "aviso");
+        }
+
+        function obterMinhaLocalizacao() {
+            msg("🔍 Obtendo posição...", "aviso");
+            if (!navigator.geolocation) { msg("❌ Navegador não suporta", "erro"); return; }
+            navigator.geolocation.getCurrentPosition(
+                (pos) => {
+                    minhaPosicaoAtual = [pos.coords.latitude, pos.coords.longitude];
+                    if (marcadorMinhaPos) mapa.removeLayer(marcadorMinhaPos);
+                    marcadorMinhaPos = L.marker(minhaPosicaoAtual, { icon: L.icon({ iconUrl: 'https://cdn-icons-png.flaticon.com/512/684/684908.png', iconSize: [28, 28], iconAnchor: [14, 28] }) }).addTo(mapa).bindPopup("📌 Você está aqui").openPopup();
+                    mapa.setView(minhaPosicaoAtual, 16);
+                    msg("✅ Localização obtida!", "sucesso");
+                },
+                () => msg("❌ Permita acesso à localização", "erro"),
+                { enableHighAccuracy: true, timeout: 8000 }
+            );
+        }
+
+        function tracarRota() {
+            if (!minhaPosicaoAtual) { msg("⚠️ Clique primeiro em 📍 Minha Posição", "aviso"); return; }
+            if (!marcadorAtual) { msg("⚠️ Pesquise ou marque o destino", "aviso"); return; }
+            msg("📏 Calculando rota...", "aviso");
+            document.getElementById('infoRota').style.display = 'none';
+            if (controleRota) mapa.removeControl(controleRota);
+            const destino = marcadorAtual.getLatLng();
+            controleRota = L.Routing.control({
+                waypoints: [L.latLng(minhaPosicaoAtual[0], minhaPosicaoAtual[1]), destino],
+                language: 'pt-BR',
+                lineOptions: { styles: [{ color: '#0055CC', weight: 4, opacity: 0.8 }] },
+                createMarker: () => null
+            }).addTo(mapa);
+            controleRota.on('routesfound', (e) => {
+                const rota = e.routes[0];
+                const distanciaKm = (rota.summary.totalDistance / 1000).toFixed(1);
+                const tempoMin = Math.round(rota.summary.totalTime / 60);
+                document.getElementById('distanciaRota').textContent = `${distanciaKm} km`;
+                document.getElementById('tempoRota').textContent = tempoMin < 60 ? `${tempoMin} min` : `${Math.floor(tempoMin/60)}h ${tempoMin%60}min`;
+                document.getElementById('infoRota').style.display = 'block';
+                msg("✅ Rota pronta!", "sucesso");
+            });
+            controleRota.on('routingerror', () => msg("❌ Não foi possível calcular rota", "erro"));
+        }
+
+        async function buscarEndereco() {
+            let cep = document.getElementById('campoCep').value.trim().replace(/\D/g, '');
+            const numero = document.getElementById('campoNumero').value.trim();
+            if (cep.length !== 8) { msg("CEP inválido", "erro"); return; }
+            const salvos = JSON.parse(localStorage.getItem('meusEnderecos') || '[]');
+            const jaSalvo = salvos.find(item => item.cep === cep && item.numero === numero);
+            if (jaSalvo) {
+                mapa.setView([jaSalvo.lat, jaSalvo.lon], 18);
+                if (marcadorAtual) mapa.removeLayer(marcadorAtual);
+                marcadorAtual = L.marker([jaSalvo.lat, jaSalvo.lon]).addTo(mapa).bindPopup(`✅ Salvo: ${cep}, nº ${numero}`).openPopup();
+                msg("Carregado dos salvos", "sucesso");
+                return;
+            }
+            msg("🔎 Buscando endereço...", "aviso");
+            try {
+                const resCep = await fetch(`https://viacep.com.br/ws/${cep}/json/`);
+                const dadosCep = await resCep.json();
+                if (dadosCep.erro) throw new Error("CEP não encontrado");
+                const enderecoCompleto = `${dadosCep.logradouro} ${numero || ''}, ${dadosCep.localidade} - ${dadosCep.uf}`;
+                const resGeo = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(enderecoCompleto)}&format=json&limit=1&countrycodes=BR`);
+                const dadosGeo = await resGeo.json();
+                if (!dadosGeo.length) { msg("⚠️ Número não encontrado — clique no mapa", "aviso"); return; }
+                const lat = parseFloat(dadosGeo[0].lat);
+                const lon = parseFloat(dadosGeo[0].lon);
+                mapa.setView([lat, lon], 18);
+                if (marcadorAtual) mapa.removeLayer(marcadorAtual);
+                marcadorAtual = L.marker([lat, lon]).addTo(mapa).bindPopup(enderecoCompleto).openPopup();
+                msg("✅ Endereço localizado", "sucesso");
+            } catch (erro) { msg(`❌ ${erro.message}`, "erro"); }
+        }
+
+        function salvarEndereco() {
+            if (!marcadorAtual) { msg("⚠️ Marque o endereço primeiro", "aviso"); return; }
+            const cep = document.getElementById('campoCep').value.trim().replace(/\D/g, '');
+            const numero = document.getElementById('campoNumero').value.trim();
+            if (!cep) { msg("⚠️ Preencha o CEP", "erro"); return; }
+            const { lat, lng } = marcadorAtual.getLatLng();
+            const salvos = JSON.parse(localStorage.getItem('meusEnderecos') || '[]');
+            const existe = salvos.some(i => i.cep === cep && i.numero === numero);
+            if (existe) { msg("ℹ️ Já salvo", "aviso"); return; }
+            salvos.push({ cep, numero, lat, lon: lng });
+            localStorage.setItem('meusEnderecos', JSON.stringify(salvos));
+            msg("✅ Salvo!", "sucesso");
+        }
+
+        async function abrirCamera() {
+            try {
+                streamCameraAtual = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+                document.getElementById('cameraVideo').srcObject = streamCameraAtual;
+                document.getElementById('cameraArea').style.display = 'block';
+                msg("📸 Aponte para o CEP", "aviso");
+            } catch { msg("❌ Permita acesso à câmera", "erro"); }
+        }
+
+        async function lerDaImagem() {
+            msg("🔍 Analisando...", "aviso");
+            const video = document.getElementById('cameraVideo');
+            const canvas = document.createElement('canvas');
+            canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+            canvas.getContext('2d').drawImage(video, 0, 0);
+            try {
+                const resultado = await Tesseract.recognize(canvas.toDataURL('image/png'), 'por');
+                const texto = resultado.data.text.toUpperCase();
+                const cepEncontrado = texto.match(/\b\d{5}[-.\s]?\d{3}\b/);
+                const numeroEncontrado = texto.match(/(?:Nº|NUMERO|NR|N)\s*[:=]?\s*(\d+)/i) || texto.match(/,\s*(\d+)\b/);
+                if (!cepEncontrado) { msg("⚠️ CEP não identificado", "aviso"); return; }
+                document.getElementById('campoCep').value = cepEncontrado[0].replace(/\D/g, '');
+                if (numeroEncontrado) document.getElementById('campoNumero').value = numeroEncontrado[1];
+                msg("✅ Lido com sucesso!", "sucesso");
+                if (streamCameraAtual) streamCameraAtual.getTracks().forEach(t => t.stop());
+                document.getElementById('cameraArea').style.display = 'none';
+            } catch { msg("❌ Erro ao ler imagem", "erro"); }
+        }
+
+        function msg(texto, tipo) { const elem = document.getElementById('mensagem'); elem.textContent = texto; elem.className = tipo; }
+
+        window.onload = () => {
+            iniciarMapa();
+            document.getElementById('btnMinhaPos').addEventListener('click', obterMinhaLocalizacao);
+            document.getElementById('btnBuscar').addEventListener('click', buscarEndereco);
+            document.getElementById('btnSalvar').addEventListener('click', salvarEndereco);
+            document.getElementById('btnRota').addEventListener('click', tracarRota);
+            document.getElementById('btnCamera').addEventListener('click', abrirCamera);
+            document.getElementById('btnCapturar').addEventListener('click', lerDaImagem);
+            document.getElementById('btnFecharCamera').addEventListener('click', () => { if (streamCameraAtual) streamCameraAtual.getTracks().forEach(t => t.stop()); document.getElementById('cameraArea').style.display = 'none'; });
+            document.getElementById('btnLimpar').addEventListener('click', () => {
+                document.getElementById('campoCep').value = ''; document.getElementById('campoNumero').value = ''; msg('', '');
+                document.getElementById('infoRota').style.display = 'none';
+                if (controleRota) mapa.removeControl(controleRota);
+                if (marcadorAtual) mapa.removeLayer(marcadorAtual);
+            });
+        };
+    </script>
+</body>
+</html>
